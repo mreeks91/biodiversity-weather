@@ -1,0 +1,12 @@
+version: 2
+
+models:
+  - name: int_weather__daily_anomalies
+    columns:
+      - name: date
+        tests:
+          - not_null
+      - name: grid_cell_id
+        tests:
+          - not_null
+

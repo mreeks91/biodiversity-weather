@@ -1,0 +1,44 @@
+version: 2
+
+models:
+  - name: fct_weather_daily
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: ["grid_cell_id", "date"]
+    columns:
+      - name: date
+        tests:
+          - not_null
+          - no_future_date
+      - name: grid_cell_id
+        tests:
+          - not_null
+
+  - name: fct_biodiv_obs
+    columns:
+      - name: observation_id
+        tests:
+          - not_null
+          - unique
+      - name: observed_on
+        tests:
+          - not_null
+          - no_future_date
+      - name: grid_cell_id
+        tests:
+          - not_null
+
+  - name: agg_species_location_day
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: ["species_name", "grid_cell_id", "date"]
+    columns:
+      - name: species_name
+        tests:
+          - not_null
+      - name: grid_cell_id
+        tests:
+          - not_null
+      - name: date
+        tests:
+          - not_null

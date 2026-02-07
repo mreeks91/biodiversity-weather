@@ -1,0 +1,28 @@
+version: 2
+
+models:
+  - name: stg_raw__inat_observations
+    columns:
+      - name: observation_id
+        tests:
+          - not_null
+      - name: observed_on
+        tests:
+          - not_null
+      - name: grid_cell_id
+        tests:
+          - not_null
+      - name: quality_grade
+        tests:
+          - accepted_values:
+              values: ["research", "needs_id", "casual"]
+
+  - name: stg_raw__openmeteo_weather_daily
+    columns:
+      - name: date
+        tests:
+          - not_null
+      - name: grid_cell_id
+        tests:
+          - not_null
+

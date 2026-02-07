@@ -1,0 +1,21 @@
+version: 2
+
+models:
+  - name: feat_species_location_day
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: ["species_name", "grid_cell_id", "date"]
+    columns:
+      - name: species_name
+        tests:
+          - not_null
+      - name: grid_cell_id
+        tests:
+          - not_null
+      - name: date
+        tests:
+          - not_null
+          - no_future_date
+      - name: obs_count
+        tests:
+          - not_null

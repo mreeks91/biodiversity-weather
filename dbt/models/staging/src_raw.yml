@@ -1,0 +1,10 @@
+version: 2
+
+sources:
+  - name: raw
+    database: "{{ env_var('GCP_PROJECT_ID') }}"
+    schema: "{{ var('raw_dataset') }}"
+    tables:
+      - name: inat_observations_raw
+      - name: openmeteo_weather_daily_raw
+
