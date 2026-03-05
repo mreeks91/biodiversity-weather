@@ -42,3 +42,10 @@ models:
       - name: date
         tests:
           - not_null
+          - no_future_date
+      - name: iconic_taxon_name
+        tests:
+          - not_null
+      - name: obs_count
+        tests:
+          - not_null

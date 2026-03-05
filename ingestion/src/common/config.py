@@ -18,11 +18,36 @@ def _env_date(name: str, default: date) -> date:
     return _parse_date(raw_value)
 
 
+def _env_int(name: str, default: int) -> int:
+    raw_value = os.getenv(name)
+    if raw_value is None:
+        return default
+    return int(raw_value)
+
+
+def _env_float(name: str, default: float) -> float:
+    raw_value = os.getenv(name)
+    if raw_value is None:
+        return default
+    return float(raw_value)
+
+
+def _env_required(name: str) -> str:
+    value = os.getenv(name)
+    if not value:
+        raise ValueError(f"{name} is required.")
+    return value
+
+
 @dataclass(frozen=True)
 class IngestionConfig:
-    gcp_project_id: str
-    bq_location: str
+    redshift_host: str
+    redshift_port: int
+    redshift_database: str
+    redshift_user: str
+    redshift_password: str
     bq_raw_dataset: str
+    bq_analytics_dataset: str
     bbox_min_lat: float
     bbox_max_lat: float
     bbox_min_lon: float
@@ -45,14 +70,14 @@ def load_config() -> IngestionConfig:
     today = date.today()
     default_start = today - timedelta(days=60)
 
-    project_id = os.getenv("GCP_PROJECT_ID")
-    if not project_id:
-        raise ValueError("GCP_PROJECT_ID is required.")
-
     cfg = IngestionConfig(
-        gcp_project_id=project_id,
-        bq_location=os.getenv("BQ_LOCATION", "US"),
+        redshift_host=_env_required("REDSHIFT_HOST"),
+        redshift_port=_env_int("REDSHIFT_PORT", 5439),
+        redshift_database=_env_required("REDSHIFT_DATABASE"),
+        redshift_user=_env_required("REDSHIFT_USER"),
+        redshift_password=_env_required("REDSHIFT_PASSWORD"),
         bq_raw_dataset=os.getenv("BQ_RAW_DATASET", "biodiv_weather_raw"),
+        bq_analytics_dataset=os.getenv("BQ_ANALYTICS_DATASET", "biodiv_weather_analytics"),
         bbox_min_lat=float(os.getenv("BBOX_MIN_LAT", "36.8")),
         bbox_max_lat=float(os.getenv("BBOX_MAX_LAT", "38.4")),
         bbox_min_lon=float(os.getenv("BBOX_MIN_LON", "-123.0")),
@@ -62,15 +87,14 @@ def load_config() -> IngestionConfig:
         end_date=_env_date("END_DATE", today),
         inat_base_url=os.getenv("INAT_BASE_URL", "https://api.inaturalist.org/v1"),
         openmeteo_base_url=os.getenv("OPEN_METEO_BASE_URL", "https://archive-api.open-meteo.com/v1"),
-        http_timeout_seconds=int(os.getenv("HTTP_TIMEOUT_SECONDS", "30")),
-        retry_total=int(os.getenv("HTTP_RETRY_TOTAL", "5")),
-        retry_backoff_factor=float(os.getenv("HTTP_RETRY_BACKOFF_FACTOR", "0.5")),
-        inat_per_page=int(os.getenv("INAT_PER_PAGE", "200")),
-        inat_max_pages=int(os.getenv("INAT_MAX_PAGES", "50")),
+        http_timeout_seconds=_env_int("HTTP_TIMEOUT_SECONDS", 30),
+        retry_total=_env_int("HTTP_RETRY_TOTAL", 5),
+        retry_backoff_factor=_env_float("HTTP_RETRY_BACKOFF_FACTOR", 0.5),
+        inat_per_page=_env_int("INAT_PER_PAGE", 200),
+        inat_max_pages=_env_int("INAT_MAX_PAGES", 50),
     )
 
     if cfg.start_date > cfg.end_date:
         raise ValueError("START_DATE must be <= END_DATE.")
 
     return cfg
-

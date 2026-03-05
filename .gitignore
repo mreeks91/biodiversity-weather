@@ -15,4 +15,5 @@ dbt/profiles/profiles.yml
 modeling/reports/*.json
 modeling/reports/*.md
 modeling/reports/*.csv
-
+dashboard/data/*.csv
+dashboard/data/*.parquet

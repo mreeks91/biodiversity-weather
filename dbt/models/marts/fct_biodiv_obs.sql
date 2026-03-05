@@ -1,9 +1,10 @@
 {{ config(
     materialized='incremental',
-    incremental_strategy='merge',
+    incremental_strategy='delete+insert',
     unique_key='observation_id',
-    partition_by={'field': 'observed_on', 'data_type': 'date'},
-    cluster_by=['grid_cell_id', 'species_name']
+    sort=['observed_on'],
+    dist='key',
+    distkey='grid_cell_id'
 ) }}
 
 with src as (
@@ -17,6 +18,7 @@ with src as (
     taxon_id,
     taxon_name,
     species_name,
+    iconic_taxon_name,
     user_id,
     latitude,
     longitude,
@@ -29,8 +31,9 @@ with src as (
 select *
 from src
 {% if is_incremental() %}
-where observed_on >= date_sub(
-  coalesce((select max(observed_on) from {{ this }}), date('1900-01-01')),
-  interval {{ var('lookback_days') }} day
+where observed_on >= dateadd(
+  day,
+  -{{ var('lookback_days') }},
+  coalesce((select max(observed_on) from {{ this }}), cast('1900-01-01' as date))
 )
 {% endif %}

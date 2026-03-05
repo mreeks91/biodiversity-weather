@@ -9,9 +9,10 @@ description = "Ingestion pipelines for biodiversity and weather data."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-  "google-cloud-bigquery>=3.25.0",
   "python-dotenv>=1.0.1",
   "requests>=2.32.3",
+  "sqlalchemy>=2.0.35",
+  "psycopg2-binary>=2.9.10",
 ]
 
 [project.optional-dependencies]
@@ -31,4 +32,3 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
-

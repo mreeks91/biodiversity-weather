@@ -4,13 +4,12 @@ import argparse
 import logging
 from datetime import datetime
 
-from google.cloud import bigquery
-
 from biodiv.inat_client import INaturalistClient
 from bq.load import (
     INAT_SCHEMA,
     WEATHER_SCHEMA,
     attach_ingestion_timestamp,
+    create_engine_from_config,
     ensure_dataset,
     merge_json_rows,
 )
@@ -22,7 +21,7 @@ from weather.weather_client import OpenMeteoClient
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Load biodiversity and weather data into BigQuery RAW tables.")
+    parser = argparse.ArgumentParser(description="Load biodiversity and weather data into Redshift RAW tables.")
     parser.add_argument("--start-date", type=str, help="Override START_DATE (YYYY-MM-DD).")
     parser.add_argument("--end-date", type=str, help="Override END_DATE (YYYY-MM-DD).")
     return parser.parse_args()
@@ -61,13 +60,12 @@ def main() -> None:
         session=session,
         timeout_seconds=cfg.http_timeout_seconds,
     )
-    bq_client = bigquery.Client(project=cfg.gcp_project_id)
+    redshift_engine = create_engine_from_config(cfg)
 
     ensure_dataset(
-        client=bq_client,
-        project_id=cfg.gcp_project_id,
+        client=redshift_engine,
         dataset_id=cfg.bq_raw_dataset,
-        location=cfg.bq_location,
+        location=None,
     )
 
     grid_points = build_grid(
@@ -100,11 +98,11 @@ def main() -> None:
     weather_rows = attach_ingestion_timestamp(weather_rows)
     logging.info("Weather rows fetched: %s", len(weather_rows))
 
-    inat_table = f"{cfg.gcp_project_id}.{cfg.bq_raw_dataset}.inat_observations_raw"
-    weather_table = f"{cfg.gcp_project_id}.{cfg.bq_raw_dataset}.openmeteo_weather_daily_raw"
+    inat_table = f"{cfg.bq_raw_dataset}.inat_observations_raw"
+    weather_table = f"{cfg.bq_raw_dataset}.openmeteo_weather_daily_raw"
 
     inat_loaded = merge_json_rows(
-        client=bq_client,
+        client=redshift_engine,
         table_id=inat_table,
         schema=INAT_SCHEMA,
         partition_field="observed_on",
@@ -113,7 +111,7 @@ def main() -> None:
         clustering_fields=["grid_cell_id", "species_name"],
     )
     weather_loaded = merge_json_rows(
-        client=bq_client,
+        client=redshift_engine,
         table_id=weather_table,
         schema=WEATHER_SCHEMA,
         partition_field="date",

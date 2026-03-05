@@ -6,10 +6,12 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote_plus
 
 import numpy as np
 import pandas as pd
-from google.cloud import bigquery
+from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import PoissonRegressor
 from sklearn.metrics import mean_absolute_error, mean_poisson_deviance, mean_squared_error
@@ -19,7 +21,11 @@ from sklearn.preprocessing import StandardScaler
 
 @dataclass(frozen=True)
 class TrainingConfig:
-    project_id: str
+    redshift_host: str
+    redshift_port: int
+    redshift_database: str
+    redshift_user: str
+    redshift_password: str
     dataset: str
     table: str
     target_col: str
@@ -27,13 +33,20 @@ class TrainingConfig:
     train_fraction: float
 
 
-def load_training_config() -> TrainingConfig:
-    project_id = os.getenv("GCP_PROJECT_ID")
-    if not project_id:
-        raise ValueError("GCP_PROJECT_ID is required.")
+def _required_env(name: str) -> str:
+    value = os.getenv(name)
+    if not value:
+        raise ValueError(f"{name} is required.")
+    return value
 
+
+def load_training_config() -> TrainingConfig:
     return TrainingConfig(
-        project_id=project_id,
+        redshift_host=_required_env("REDSHIFT_HOST"),
+        redshift_port=int(os.getenv("REDSHIFT_PORT", "5439")),
+        redshift_database=_required_env("REDSHIFT_DATABASE"),
+        redshift_user=_required_env("REDSHIFT_USER"),
+        redshift_password=_required_env("REDSHIFT_PASSWORD"),
         dataset=os.getenv("BQ_ANALYTICS_DATASET", "biodiv_weather_analytics"),
         table=os.getenv("FEATURE_TABLE", "feat_species_location_day"),
         target_col=os.getenv("MODEL_TARGET_COL", "obs_count"),
@@ -42,13 +55,31 @@ def load_training_config() -> TrainingConfig:
     )
 
 
-def load_feature_table(client: bigquery.Client, project_id: str, dataset: str, table: str) -> pd.DataFrame:
+def _quote_ident(name: str) -> str:
+    return f'"{name}"'
+
+
+def _feature_table_ref(dataset: str, table: str) -> str:
+    return f"{_quote_ident(dataset)}.{_quote_ident(table)}"
+
+
+def create_engine_from_config(cfg: TrainingConfig) -> Engine:
+    user = quote_plus(cfg.redshift_user)
+    password = quote_plus(cfg.redshift_password)
+    uri = (
+        "postgresql+psycopg2://"
+        f"{user}:{password}@{cfg.redshift_host}:{cfg.redshift_port}/{cfg.redshift_database}"
+    )
+    return create_engine(uri, pool_pre_ping=True)
+
+
+def load_feature_table(client: Engine, dataset: str, table: str) -> pd.DataFrame:
     sql = f"""
     select *
-    from `{project_id}.{dataset}.{table}`
+    from {_feature_table_ref(dataset, table)}
     order by date
     """
-    return client.query(sql).to_dataframe()
+    return pd.read_sql_query(sql, con=client)
 
 
 def get_feature_columns(df: pd.DataFrame) -> list[str]:
@@ -71,11 +102,17 @@ def time_based_split(df: pd.DataFrame, train_fraction: float) -> tuple[pd.DataFr
     ordered["date"] = pd.to_datetime(ordered["date"])
     ordered = ordered.sort_values("date")
     unique_dates = ordered["date"].dropna().drop_duplicates().sort_values().tolist()
+    if len(unique_dates) <= 1:
+        raise ValueError("Not enough date history for train/test split. Increase date window.")
+
     split_index = max(1, int(len(unique_dates) * train_fraction))
     cutoff_date = unique_dates[split_index - 1]
-
     train_df = ordered[ordered["date"] <= cutoff_date].copy()
     test_df = ordered[ordered["date"] > cutoff_date].copy()
+
+    if len(test_df) == 0:
+        raise ValueError("Test split is empty. Increase the date window.")
+
     return train_df, test_df
 
 
@@ -105,9 +142,6 @@ def evaluate_model(
     y_true = np.clip(test_df[target_col].to_numpy(), a_min=0, a_max=None)
     y_pred = np.clip(model.predict(X_test), a_min=1e-9, a_max=None)
 
-    if len(y_true) == 0:
-        raise ValueError("Test split is empty. Increase the date window.")
-
     return {
         "mae": float(mean_absolute_error(y_true, y_pred)),
         "rmse": float(np.sqrt(mean_squared_error(y_true, y_pred))),
@@ -130,7 +164,7 @@ def write_report(
     with json_path.open("w", encoding="utf-8") as f:
         json.dump(
             {
-                "project_id": cfg.project_id,
+                "redshift_database": cfg.redshift_database,
                 "dataset": cfg.dataset,
                 "table": cfg.table,
                 "target_col": cfg.target_col,
@@ -147,7 +181,7 @@ def write_report(
     lines = [
         "# Baseline Model Report",
         "",
-        f"- Feature table: `{cfg.project_id}.{cfg.dataset}.{cfg.table}`",
+        f"- Feature table: `{cfg.redshift_database}.{cfg.dataset}.{cfg.table}`",
         f"- Target: `{cfg.target_col}`",
         f"- Train rows: `{train_rows}`",
         f"- Test rows: `{test_rows}`",
@@ -185,8 +219,8 @@ def main() -> None:
     if args.table:
         cfg = TrainingConfig(**{**cfg.__dict__, "table": args.table})
 
-    client = bigquery.Client(project=cfg.project_id)
-    df = load_feature_table(client, cfg.project_id, cfg.dataset, cfg.table)
+    engine = create_engine_from_config(cfg)
+    df = load_feature_table(engine, cfg.dataset, cfg.table)
     if df.empty:
         raise ValueError("Feature table is empty.")
 

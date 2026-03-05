@@ -12,6 +12,9 @@ models:
       - name: grid_cell_id
         tests:
           - not_null
+      - name: iconic_taxon_name
+        tests:
+          - not_null
       - name: quality_grade
         tests:
           - accepted_values:
@@ -25,4 +28,3 @@ models:
       - name: grid_cell_id
         tests:
           - not_null
-

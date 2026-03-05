@@ -1,16 +1,17 @@
 {{ config(
     materialized='incremental',
-    incremental_strategy='merge',
+    incremental_strategy='delete+insert',
     unique_key=['species_name', 'grid_cell_id', 'date'],
-    partition_by={'field': 'date', 'data_type': 'date'},
-    cluster_by=['species_name', 'grid_cell_id']
+    sort=['date'],
+    dist='key',
+    distkey='grid_cell_id'
 ) }}
 
 with base as (
   select
     agg.date,
     agg.species_name,
-    agg.taxon_id,
+    agg.iconic_taxon_name,
     agg.grid_cell_id,
     agg.obs_count,
     weather.temperature_2m_mean,
@@ -20,9 +21,10 @@ with base as (
   left join {{ ref('int_weather__daily_anomalies') }} weather
     using (date, grid_cell_id)
   {% if is_incremental() %}
-  where agg.date >= date_sub(
-    coalesce((select max(date) from {{ this }}), date('1900-01-01')),
-    interval {{ var('lookback_days') }} day
+  where agg.date >= dateadd(
+    day,
+    -{{ var('lookback_days') }},
+    coalesce((select max(date) from {{ this }}), cast('1900-01-01' as date))
   )
   {% endif %}
 ),
@@ -44,7 +46,7 @@ lagged as (
 select
   date,
   species_name,
-  taxon_id,
+  iconic_taxon_name,
   grid_cell_id,
   obs_count,
   temperature_2m_mean,

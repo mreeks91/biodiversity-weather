@@ -1,9 +1,10 @@
 {{ config(
     materialized='incremental',
-    incremental_strategy='merge',
+    incremental_strategy='delete+insert',
     unique_key=['grid_cell_id', 'date'],
-    partition_by={'field': 'date', 'data_type': 'date'},
-    cluster_by=['grid_cell_id']
+    sort=['date'],
+    dist='key',
+    distkey='grid_cell_id'
 ) }}
 
 with src as (
@@ -23,8 +24,9 @@ with src as (
 select *
 from src
 {% if is_incremental() %}
-where date >= date_sub(
-  coalesce((select max(date) from {{ this }}), date('1900-01-01')),
-  interval {{ var('lookback_days') }} day
+where date >= dateadd(
+  day,
+  -{{ var('lookback_days') }},
+  coalesce((select max(date) from {{ this }}), cast('1900-01-01' as date))
 )
 {% endif %}

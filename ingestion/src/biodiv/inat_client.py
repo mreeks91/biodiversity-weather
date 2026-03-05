@@ -85,6 +85,7 @@ class INaturalistClient:
                     "taxon_id": str(taxon.get("id")) if taxon.get("id") is not None else None,
                     "taxon_name": taxon.get("name"),
                     "species_name": taxon.get("preferred_common_name") or taxon.get("name"),
+                    "iconic_taxon_name": obs.get("iconic_taxon_name") or obs.get("iconic_taxon"),
                     "user_id": str(user.get("id")) if user.get("id") is not None else None,
                     "latitude": lat,
                     "longitude": lon,

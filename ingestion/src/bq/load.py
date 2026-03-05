@@ -1,77 +1,87 @@
 from __future__ import annotations
 
-import uuid
 from collections.abc import Iterable
 from datetime import datetime, timezone
+from urllib.parse import quote_plus
+from typing import Any
 
-from google.cloud import bigquery
-from google.cloud.exceptions import NotFound
+from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
+from sqlalchemy import text
 
 
 INAT_SCHEMA = [
-    bigquery.SchemaField("observation_id", "STRING", mode="REQUIRED"),
-    bigquery.SchemaField("observed_on", "DATE", mode="REQUIRED"),
-    bigquery.SchemaField("time_observed_at", "TIMESTAMP"),
-    bigquery.SchemaField("created_at", "TIMESTAMP"),
-    bigquery.SchemaField("updated_at", "TIMESTAMP"),
-    bigquery.SchemaField("quality_grade", "STRING"),
-    bigquery.SchemaField("taxon_id", "STRING"),
-    bigquery.SchemaField("taxon_name", "STRING"),
-    bigquery.SchemaField("species_name", "STRING"),
-    bigquery.SchemaField("user_id", "STRING"),
-    bigquery.SchemaField("latitude", "FLOAT64"),
-    bigquery.SchemaField("longitude", "FLOAT64"),
-    bigquery.SchemaField("grid_cell_id", "STRING"),
-    bigquery.SchemaField("place_guess", "STRING"),
-    bigquery.SchemaField("source", "STRING"),
-    bigquery.SchemaField("ingestion_timestamp", "TIMESTAMP", mode="REQUIRED"),
+    ("observation_id", "VARCHAR(64) NOT NULL"),
+    ("observed_on", "DATE NOT NULL"),
+    ("time_observed_at", "TIMESTAMP"),
+    ("created_at", "TIMESTAMP"),
+    ("updated_at", "TIMESTAMP"),
+    ("quality_grade", "VARCHAR(50)"),
+    ("taxon_id", "VARCHAR(64)"),
+    ("taxon_name", "VARCHAR(255)"),
+    ("species_name", "VARCHAR(255)"),
+    ("iconic_taxon_name", "VARCHAR(80)"),
+    ("user_id", "VARCHAR(64)"),
+    ("latitude", "FLOAT8"),
+    ("longitude", "FLOAT8"),
+    ("grid_cell_id", "VARCHAR(64)"),
+    ("place_guess", "VARCHAR(255)"),
+    ("source", "VARCHAR(64)"),
+    ("ingestion_timestamp", "TIMESTAMP NOT NULL"),
 ]
 
 WEATHER_SCHEMA = [
-    bigquery.SchemaField("date", "DATE", mode="REQUIRED"),
-    bigquery.SchemaField("grid_cell_id", "STRING", mode="REQUIRED"),
-    bigquery.SchemaField("latitude", "FLOAT64"),
-    bigquery.SchemaField("longitude", "FLOAT64"),
-    bigquery.SchemaField("temperature_2m_mean", "FLOAT64"),
-    bigquery.SchemaField("temperature_2m_max", "FLOAT64"),
-    bigquery.SchemaField("temperature_2m_min", "FLOAT64"),
-    bigquery.SchemaField("precipitation_sum", "FLOAT64"),
-    bigquery.SchemaField("source", "STRING"),
-    bigquery.SchemaField("ingestion_timestamp", "TIMESTAMP", mode="REQUIRED"),
+    ("date", "DATE NOT NULL"),
+    ("grid_cell_id", "VARCHAR(64) NOT NULL"),
+    ("latitude", "FLOAT8"),
+    ("longitude", "FLOAT8"),
+    ("temperature_2m_mean", "FLOAT8"),
+    ("temperature_2m_max", "FLOAT8"),
+    ("temperature_2m_min", "FLOAT8"),
+    ("precipitation_sum", "FLOAT8"),
+    ("source", "VARCHAR(64)"),
+    ("ingestion_timestamp", "TIMESTAMP NOT NULL"),
 ]
 
 
-def ensure_dataset(client: bigquery.Client, project_id: str, dataset_id: str, location: str) -> None:
-    full_dataset = f"{project_id}.{dataset_id}"
-    try:
-        client.get_dataset(full_dataset)
-    except NotFound:
-        dataset = bigquery.Dataset(full_dataset)
-        dataset.location = location
-        client.create_dataset(dataset)
+def _fq_name(table_id: str) -> str:
+    return ".".join([f'"{part}"' for part in table_id.split(".")])
+
+
+def _schema_sql(schema: list[tuple[str, str]]) -> str:
+    return ", ".join([f'"{name}" {dtype}' for name, dtype in schema])
+
+
+def create_engine_from_config(cfg) -> Engine:
+    user = quote_plus(cfg.redshift_user)
+    password = quote_plus(cfg.redshift_password)
+    return create_engine(
+        "postgresql+psycopg2://"
+        f"{user}:{password}@{cfg.redshift_host}:{cfg.redshift_port}/{cfg.redshift_database}",
+        pool_pre_ping=True,
+    )
+
+
+def ensure_dataset(client: Engine, dataset_id: str, location: str | None = None) -> None:
+    # location is kept for backward compatibility; Redshift uses schemas.
+    del location
+    ddl = text(f'CREATE SCHEMA IF NOT EXISTS "{dataset_id}"')
+    with client.begin() as conn:
+        conn.execute(ddl)
 
 
 def ensure_partitioned_table(
-    client: bigquery.Client,
+    client: Engine,
     table_id: str,
-    schema: list[bigquery.SchemaField],
+    schema: list[tuple[str, str]],
     partition_field: str,
     clustering_fields: list[str] | None = None,
 ) -> None:
-    try:
-        client.get_table(table_id)
-        return
-    except NotFound:
-        pass
-
-    table = bigquery.Table(table_id, schema=schema)
-    table.time_partitioning = bigquery.TimePartitioning(
-        type_=bigquery.TimePartitioningType.DAY,
-        field=partition_field,
-    )
-    if clustering_fields:
-        table.clustering_fields = clustering_fields
-    client.create_table(table)
+    del partition_field
+    del clustering_fields
+    ddl = text(f"CREATE TABLE IF NOT EXISTS {_fq_name(table_id)} ({_schema_sql(schema)})")
+    with client.begin() as conn:
+        conn.execute(ddl)
 
 
 def attach_ingestion_timestamp(records: Iterable[dict]) -> list[dict]:
@@ -92,15 +102,30 @@ def dedupe_records(records: list[dict], key_fields: list[str]) -> list[dict]:
     return list(deduped.values())
 
 
+def _temp_table_name(base: str) -> str:
+    return f"tmp_{base.replace('.', '_')}"
+
+
+def _cast_rows(schema: list[tuple[str, str]], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    expected_columns = [name for name, _ in schema]
+    prepared = []
+    for row in rows:
+        clean_row = {name: row.get(name) for name in expected_columns}
+        prepared.append(clean_row)
+    return prepared
+
+
 def merge_json_rows(
-    client: bigquery.Client,
+    client: Engine,
     table_id: str,
-    schema: list[bigquery.SchemaField],
+    schema: list[tuple[str, str]],
     partition_field: str,
     key_fields: list[str],
     rows: list[dict],
     clustering_fields: list[str] | None = None,
 ) -> int:
+    del partition_field
+    del clustering_fields
     if not rows:
         return 0
 
@@ -113,37 +138,29 @@ def merge_json_rows(
     )
 
     clean_rows = dedupe_records(rows, key_fields=key_fields)
-    temp_table_id = f"{table_id}__tmp_{uuid.uuid4().hex[:8]}"
+    schema_columns = [name for name, _ in schema]
+    temp_table = _temp_table_name(f"{table_id}_{id(clean_rows)}")
 
-    temp_table = bigquery.Table(temp_table_id, schema=schema)
-    client.create_table(temp_table)
-    try:
-        load_job_config = bigquery.LoadJobConfig(
-            schema=schema,
-            write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
+    create_stmt = text(f"CREATE TEMP TABLE {temp_table} ({_schema_sql(schema)})")
+    insert_stmt = text(
+        f"INSERT INTO {temp_table} ({', '.join([f'\"{c}\"' for c in schema_columns])}) "
+        f"VALUES ({', '.join([f':{c}' for c in schema_columns])})"
+    )
+    select_columns = ", ".join([f'"{name}"' for name in schema_columns])
+
+    match_clause = " AND ".join([f't."{field}" = s."{field}"' for field in key_fields])
+
+    with client.begin() as conn:
+        conn.execute(create_stmt)
+        conn.execute(insert_stmt, _cast_rows(schema, clean_rows))
+        if key_fields:
+            delete_stmt = text(
+                f"DELETE FROM {_fq_name(table_id)} USING {temp_table} s WHERE {match_clause}"
+            )
+            conn.execute(delete_stmt)
+        conn.execute(
+            text(f"INSERT INTO {_fq_name(table_id)} ({select_columns}) SELECT {select_columns} FROM {temp_table}")
         )
-        load_job = client.load_table_from_json(clean_rows, temp_table_id, job_config=load_job_config)
-        load_job.result()
-
-        table_columns = [field.name for field in schema]
-        join_sql = " AND ".join([f"T.`{field}` = S.`{field}`" for field in key_fields])
-        update_columns = [name for name in table_columns if name not in key_fields]
-        update_sql = ", ".join([f"`{col}` = S.`{col}`" for col in update_columns])
-        insert_cols_sql = ", ".join([f"`{col}`" for col in table_columns])
-        insert_values_sql = ", ".join([f"S.`{col}`" for col in table_columns])
-
-        merge_sql = f"""
-        MERGE `{table_id}` T
-        USING `{temp_table_id}` S
-        ON {join_sql}
-        WHEN MATCHED THEN
-          UPDATE SET {update_sql}
-        WHEN NOT MATCHED THEN
-          INSERT ({insert_cols_sql}) VALUES ({insert_values_sql})
-        """
-        query_job = client.query(merge_sql)
-        query_job.result()
-    finally:
-        client.delete_table(temp_table_id, not_found_ok=True)
+        conn.execute(text(f"DROP TABLE IF EXISTS {temp_table}"))
 
     return len(clean_rows)

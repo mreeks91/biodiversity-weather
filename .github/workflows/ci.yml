@@ -9,6 +9,8 @@ on:
 jobs:
   tests-and-dbt:
     runs-on: ubuntu-latest
+    env:
+      DBT_CAN_RUN: ${{ secrets.REDSHIFT_HOST != '' && secrets.REDSHIFT_DATABASE != '' && secrets.REDSHIFT_USER != '' && secrets.REDSHIFT_PASSWORD != '' && secrets.BQ_RAW_DATASET != '' && secrets.BQ_ANALYTICS_DATASET != '' }}
 
     steps:
       - name: Checkout
@@ -24,28 +26,39 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e "./ingestion[dev]"
           python -m pip install -e "./modeling[dev]"
-          python -m pip install "dbt-bigquery>=1.9.0"
+          python -m pip install "dbt-redshift>=1.9.0"
 
       - name: Run unit tests
         run: pytest ingestion/tests modeling/tests
 
       - name: Prepare dbt profile
+        if: env.DBT_CAN_RUN == 'true'
         run: cp dbt/profiles/profiles.yml.template dbt/profiles/profiles.yml
 
       - name: dbt deps
+        if: env.DBT_CAN_RUN == 'true'
         env:
-          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          REDSHIFT_HOST: ${{ secrets.REDSHIFT_HOST }}
+          REDSHIFT_PORT: ${{ secrets.REDSHIFT_PORT }}
+          REDSHIFT_DATABASE: ${{ secrets.REDSHIFT_DATABASE }}
+          REDSHIFT_USER: ${{ secrets.REDSHIFT_USER }}
+          REDSHIFT_PASSWORD: ${{ secrets.REDSHIFT_PASSWORD }}
           BQ_RAW_DATASET: ${{ secrets.BQ_RAW_DATASET }}
           BQ_ANALYTICS_DATASET: ${{ secrets.BQ_ANALYTICS_DATASET }}
-          BQ_LOCATION: ${{ secrets.BQ_LOCATION }}
-          GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
         run: dbt deps --project-dir dbt --profiles-dir dbt/profiles
 
       - name: dbt build
+        if: env.DBT_CAN_RUN == 'true'
         env:
-          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          REDSHIFT_HOST: ${{ secrets.REDSHIFT_HOST }}
+          REDSHIFT_PORT: ${{ secrets.REDSHIFT_PORT }}
+          REDSHIFT_DATABASE: ${{ secrets.REDSHIFT_DATABASE }}
+          REDSHIFT_USER: ${{ secrets.REDSHIFT_USER }}
+          REDSHIFT_PASSWORD: ${{ secrets.REDSHIFT_PASSWORD }}
           BQ_RAW_DATASET: ${{ secrets.BQ_RAW_DATASET }}
           BQ_ANALYTICS_DATASET: ${{ secrets.BQ_ANALYTICS_DATASET }}
-          BQ_LOCATION: ${{ secrets.BQ_LOCATION }}
-          GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
         run: dbt build --project-dir dbt --profiles-dir dbt/profiles --target ci
+
+      - name: Skip dbt (missing secrets)
+        if: env.DBT_CAN_RUN != 'true'
+        run: echo "Skipping dbt steps because required Redshift secrets are not available for this run."

@@ -2,23 +2,30 @@ biodiversity_weather:
   target: dev
   outputs:
     dev:
-      type: bigquery
-      method: service-account
-      keyfile: "{{ env_var('GOOGLE_APPLICATION_CREDENTIALS') }}"
-      project: "{{ env_var('GCP_PROJECT_ID') }}"
-      dataset: "{{ env_var('BQ_ANALYTICS_DATASET', 'biodiv_weather_analytics') }}"
+      type: redshift
+      host: "{{ env_var('REDSHIFT_HOST') }}"
+      port: "{{ env_var('REDSHIFT_PORT', '5439') | int }}"
+      user: "{{ env_var('REDSHIFT_USER') }}"
+      password: "{{ env_var('REDSHIFT_PASSWORD') }}"
+      dbname: "{{ env_var('REDSHIFT_DATABASE') }}"
+      schema: "{{ env_var('BQ_ANALYTICS_DATASET', 'biodiv_weather_analytics') }}"
       threads: 4
-      timeout_seconds: 300
-      location: "{{ env_var('BQ_LOCATION', 'US') }}"
+      connect_timeout: 60
+      keepalives_idle: 300
+      sslmode: disable
       priority: interactive
+      ra3_node: false
     ci:
-      type: bigquery
-      method: service-account-json
-      keyfile_json: "{{ env_var('GCP_SERVICE_ACCOUNT_JSON') }}"
-      project: "{{ env_var('GCP_PROJECT_ID') }}"
-      dataset: "{{ env_var('BQ_ANALYTICS_DATASET', 'biodiv_weather_analytics') }}"
+      type: redshift
+      host: "{{ env_var('REDSHIFT_HOST') }}"
+      port: "{{ env_var('REDSHIFT_PORT', '5439') | int }}"
+      user: "{{ env_var('REDSHIFT_USER') }}"
+      password: "{{ env_var('REDSHIFT_PASSWORD') }}"
+      dbname: "{{ env_var('REDSHIFT_DATABASE') }}"
+      schema: "{{ env_var('BQ_ANALYTICS_DATASET', 'biodiv_weather_analytics') }}"
       threads: 4
-      timeout_seconds: 300
-      location: "{{ env_var('BQ_LOCATION', 'US') }}"
+      connect_timeout: 60
+      keepalives_idle: 300
+      sslmode: disable
       priority: interactive
-
+      ra3_node: false

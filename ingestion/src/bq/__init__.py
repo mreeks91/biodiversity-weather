@@ -1,2 +1,1 @@
-"""BigQuery loading helpers."""
-
+"""Redshift loading helpers."""
